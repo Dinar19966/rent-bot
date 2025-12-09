@@ -1,0 +1,162 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum SourceType {
+  NEWS        // новостные сайты
+  ARTICLE     // статьи/блоги
+  PDF         // отчёты, ресёрчи
+  ANALYTICS   // аналитические обзоры
+  SOCIAL      // соцсети, посты
+  FORUM       // форумы, комментарии
+  OTHER
+}
+
+enum SnippetImportance {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum PostStatus {
+  DRAFT
+  PUBLISHED
+  REJECTED
+}
+
+enum PostTopic {
+  MARKET_OVERVIEW   // обзоры рынка
+  STORY             // истории людей / кейсы
+  ANALYTICS         // аналитика, разборы
+  COMPARISON        // сравнения и аналогии
+  BUILDER_PROFILE   // профили застройщиков
+  MYTH_BUSTING      // развенчание мифов
+  OTHER
+}
+
+enum PromptCode {
+  MARKET_OVERVIEW_DAILY
+  MARKET_OVERVIEW_WEEKLY
+  DEEP_DIVE_STORY
+  WEIRD_COMPARISON
+  BUILDER_PROFILE
+  MYTH_BUSTING
+  OTHER
+}
+
+// ---------- МОДЕЛИ ----------
+
+model Source {
+  id           Int        @id @default(autoincrement())
+  type         SourceType
+  url          String?    @db.Text
+  title        String?    @db.Text
+  rawContent   String?    @db.Text   // тупо то, что вытащили
+  contentText  String?    @db.Text   // очищенный текст
+  meta         Json?                  // произвольные метаданные: автор, рубрика, и т.д.
+  publishedAt  DateTime?              // дата публикации материала (если есть)
+  fetchedAt    DateTime   @default(now()) // когда мы это подтянули
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  snippets     Snippet[]
+}
+
+model Snippet {
+  id           Int                @id @default(autoincrement())
+  source       Source             @relation(fields: [sourceId], references: [id])
+  sourceId     Int
+
+  // Краткое описание фрагмента
+  summary      String?            @db.Text
+
+  // Сам фрагмент/отрывок текста
+  content      String             @db.Text
+
+  // Темы, которые определили ИИ (ипотека, новостройки, аренда и т.п.)
+  tags         String[]           // Postgres array
+  // Пример: ["ипотека", "Москва", "новостройки"]
+
+  region       Region?            // можно указать конкретный регион, если смогли выделить
+  language     Language           @default(RU)
+
+  date         DateTime?          // дата события, если фрагмент привязан к конкретной дате
+  importance   SnippetImportance  @default(MEDIUM)
+
+  // Сырые результаты анализа (например, распарсенные сущности)
+  analysisMeta Json?              // JSON: { entities: [...], numbers: [...], ... }
+
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
+
+  posts        PostSnippet[]
+}
+
+model PostSnippet {
+  post      Post    @relation(fields: [postId], references: [id])
+  postId    Int
+  snippet   Snippet @relation(fields: [snippetId], references: [id])
+  snippetId Int
+
+  @@id([postId, snippetId])
+}
+
+model Post {
+  id            Int         @id @default(autoincrement())
+  title         String?     @db.Text
+  content       String      @db.Text
+
+  topic         PostTopic   @default(OTHER)
+  status        PostStatus  @default(DRAFT)
+
+  // какой шаблон промпта использовался
+  prompt        PromptTemplate? @relation(fields: [promptId], references: [id])
+  promptId      Int?
+
+  // модель и провайдер, через которых генерировали
+  modelName     String?     // например: "gpt-4.1-mini"
+  provider      String?     // "openrouter", "openai", etc.
+
+  // какие снитпеты были использованы
+  snippets      PostSnippet[]
+
+  // служебные поля для логики публикаций
+  scheduledAt   DateTime?       // когда планировали постить
+  publishedAt   DateTime?
+  tgMessageId   String?         // id сообщения в Телеграме
+
+  // сырые данные о запросе к LLM (на будущее)
+  llmInputMeta  Json?
+  llmOutputMeta Json?
+
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+}
+
+model PromptTemplate {
+  id           Int         @id @default(autoincrement())
+
+  // Код, по которому будем находить шаблон в коде
+  code         PromptCode
+
+  // Человекопонятное описание: "Ежедневный обзор рынка России"
+  description  String?     @db.Text
+
+  // Сам текст промпта (с плейсхолдерами для подстановки данных)
+  templateText String      @db.Text
+
+  // Доп. настройки: желаемая длина, тональность и т.п.
+  meta         Json?
+
+  isActive     Boolean     @default(true)
+
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  posts        Post[]
+}
